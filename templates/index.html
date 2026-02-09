@@ -1,0 +1,120 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>金融舆情追踪系统</title>
+    <script src="https://cdn.tailwindcss.com"></script>
+</head>
+<body class="bg-gray-100 font-sans">
+    <div class="container mx-auto p-4 md:p-6">
+        <h1 class="text-3xl font-bold text-center text-gray-800 mb-6">金融舆情追踪系统</h1>
+
+        {% with messages = get_flashed_messages(with_categories=true) %}
+            {% if messages %}
+                <div class="mb-4 space-y-2">
+                    {% for category, message in messages %}
+                        <div class="p-3 rounded-md text-sm {% if category == 'success' %}bg-green-100 text-green-700{% elif category == 'error' %}bg-red-100 text-red-700{% else %}bg-blue-100 text-blue-700{% endif %}">
+                            {{ message }}
+                        </div>
+                    {% endfor %}
+                </div>
+            {% endif %}
+        {% endwith %}
+
+        <div class="mb-6 flex flex-wrap gap-2">
+            <a href="{{ url_for('add_industry_page') }}" class="inline-block bg-blue-600 text-white px-4 py-2 rounded-md hover:bg-blue-700 font-medium text-sm shadow-sm">+ 添加行业</a>
+            <a href="{{ url_for('rss_sources_page') }}" class="inline-block bg-orange-500 text-white px-4 py-2 rounded-md hover:bg-orange-600 font-medium text-sm shadow-sm">RSS 源管理</a>
+            <a href="{{ url_for('gemini_config_page') }}" class="inline-block bg-indigo-500 text-white px-4 py-2 rounded-md hover:bg-indigo-600 font-medium text-sm shadow-sm">Gemini 配置</a>
+            <a href="{{ url_for('mqtt_config') }}" class="inline-block bg-teal-500 text-white px-4 py-2 rounded-md hover:bg-teal-600 font-medium text-sm shadow-sm">MQTT 配置</a>
+        </div>
+
+        {% if industries %}
+            <div class="md:bg-white md:rounded-lg md:shadow-md overflow-x-auto">
+                <table class="w-full text-left">
+                    <thead class="hidden md:table-header-group">
+                        <tr class="bg-gray-200">
+                            <th class="p-3 text-xs font-medium text-gray-600 uppercase tracking-wider">行业</th>
+                            <th class="p-3 text-xs font-medium text-gray-600 uppercase tracking-wider">RSS源</th>
+                            <th class="p-3 text-xs font-medium text-gray-600 uppercase tracking-wider">上次信号</th>
+                            <th class="p-3 text-xs font-medium text-gray-600 uppercase tracking-wider">上次分析</th>
+                            <th class="p-3 text-xs font-medium text-gray-600 uppercase tracking-wider">下次运行</th>
+                            <th class="p-3 text-xs font-medium text-gray-600 uppercase tracking-wider">Cron</th>
+                            <th class="p-3 text-xs font-medium text-gray-600 uppercase tracking-wider">状态</th>
+                            <th class="p-3 text-xs font-medium text-gray-600 uppercase tracking-wider">操作</th>
+                        </tr>
+                    </thead>
+                    <tbody class="block md:table-row-group">
+                        {% for ind in industries %}
+                            <tr class="block md:table-row bg-white rounded-lg shadow-md mb-4 md:bg-transparent md:shadow-none md:mb-0 md:border-b md:border-gray-200">
+                                <td class="block md:table-cell p-3 border-b md:border-b-0 border-gray-100">
+                                    <span class="font-semibold text-gray-600 md:hidden">行业: </span>
+                                    <span class="text-sm font-medium text-gray-900">{{ ind.name }}</span>
+                                </td>
+                                <td class="block md:table-cell p-3 border-b md:border-b-0 border-gray-100">
+                                    <span class="font-semibold text-gray-600 md:hidden">RSS源: </span>
+                                    <span class="text-sm text-gray-700">{{ ind.source_count }}</span>
+                                </td>
+                                <td class="block md:table-cell p-3 border-b md:border-b-0 border-gray-100">
+                                    <span class="font-semibold text-gray-600 md:hidden">上次信号: </span>
+                                    {% if ind.last_signal %}
+                                        {% if ind.last_signal in ['买入'] %}
+                                            <span class="inline-block px-2 py-1 text-xs font-semibold rounded-full bg-green-100 text-green-800">{{ ind.last_signal }}</span>
+                                        {% elif ind.last_signal in ['卖出'] %}
+                                            <span class="inline-block px-2 py-1 text-xs font-semibold rounded-full bg-red-100 text-red-800">{{ ind.last_signal }}</span>
+                                        {% elif ind.last_signal in ['持有'] %}
+                                            <span class="inline-block px-2 py-1 text-xs font-semibold rounded-full bg-yellow-100 text-yellow-800">{{ ind.last_signal }}</span>
+                                        {% else %}
+                                            <span class="inline-block px-2 py-1 text-xs font-semibold rounded-full bg-gray-100 text-gray-600">{{ ind.last_signal }}</span>
+                                        {% endif %}
+                                    {% else %}
+                                        <span class="text-sm text-gray-400">-</span>
+                                    {% endif %}
+                                </td>
+                                <td class="block md:table-cell p-3 border-b md:border-b-0 border-gray-100">
+                                    <span class="font-semibold text-gray-600 md:hidden">上次分析: </span>
+                                    <span class="text-sm text-gray-500">{{ ind.last_analysis_at | beijing_time }}</span>
+                                </td>
+                                <td class="block md:table-cell p-3 border-b md:border-b-0 border-gray-100">
+                                    <span class="font-semibold text-gray-600 md:hidden">下次运行: </span>
+                                    <span class="text-sm text-gray-500">{{ ind.next_run | beijing_time if ind.next_run else '-' }}</span>
+                                </td>
+                                <td class="block md:table-cell p-3 border-b md:border-b-0 border-gray-100">
+                                    <span class="font-semibold text-gray-600 md:hidden">Cron: </span>
+                                    <code class="text-xs bg-gray-100 px-1 py-0.5 rounded">{{ ind.cron_expression }}</code>
+                                </td>
+                                <td class="block md:table-cell p-3 border-b md:border-b-0 border-gray-100">
+                                    <span class="font-semibold text-gray-600 md:hidden">状态: </span>
+                                    {% if ind.is_active %}
+                                        <span class="text-sm text-green-600 font-medium">活动</span>
+                                    {% else %}
+                                        <span class="text-sm text-red-600 font-medium">暂停</span>
+                                    {% endif %}
+                                </td>
+                                <td class="block md:table-cell p-3">
+                                    <span class="font-semibold text-gray-600 md:hidden">操作: </span>
+                                    <div class="flex flex-wrap gap-2 mt-1 md:mt-0">
+                                        <a href="{{ url_for('edit_industry_page', industry_id=ind.id) }}" class="text-blue-600 hover:text-blue-800 text-sm">编辑</a>
+                                        <a href="{{ url_for('industry_news', industry_id=ind.id) }}" class="text-cyan-600 hover:text-cyan-800 text-sm">新闻</a>
+                                        <a href="{{ url_for('test_industry_analysis', industry_id=ind.id) }}" class="text-green-600 hover:text-green-800 text-sm">测试</a>
+                                        <a href="{{ url_for('industry_history', industry_id=ind.id) }}" class="text-purple-600 hover:text-purple-800 text-sm">历史</a>
+                                        <a href="{{ url_for('toggle_industry_page', industry_id=ind.id) }}" class="text-yellow-600 hover:text-yellow-800 text-sm">
+                                            {% if ind.is_active %}暂停{% else %}激活{% endif %}
+                                        </a>
+                                        <a href="{{ url_for('delete_industry_page', industry_id=ind.id) }}" class="text-red-600 hover:text-red-800 text-sm" onclick="return confirm('确定要删除行业 \'{{ ind.name }}\' 吗？所有关联的 RSS 源和分析记录都将被删除。');">删除</a>
+                                    </div>
+                                </td>
+                            </tr>
+                        {% endfor %}
+                    </tbody>
+                </table>
+            </div>
+        {% else %}
+            <div class="text-center py-12 bg-white rounded-lg shadow-md">
+                <p class="text-gray-500 text-lg mb-4">还没有添加任何行业。</p>
+                <a href="{{ url_for('add_industry_page') }}" class="inline-block bg-blue-600 text-white px-6 py-2 rounded-md hover:bg-blue-700">添加第一个行业</a>
+            </div>
+        {% endif %}
+    </div>
+</body>
+</html>

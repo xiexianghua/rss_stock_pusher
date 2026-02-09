@@ -1,0 +1,103 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>RSS 订阅源管理</title>
+    <script src="https://cdn.tailwindcss.com"></script>
+</head>
+<body class="bg-gray-100 font-sans">
+    <div class="container mx-auto p-4 md:p-6">
+        <h1 class="text-3xl font-bold text-center text-gray-800 mb-6">RSS 订阅源管理</h1>
+
+        {% with messages = get_flashed_messages(with_categories=true) %}
+            {% if messages %}
+                <div class="mb-4 space-y-2">
+                    {% for category, message in messages %}
+                        <div class="p-3 rounded-md text-sm {% if category == 'success' %}bg-green-100 text-green-700{% elif category == 'error' %}bg-red-100 text-red-700{% else %}bg-blue-100 text-blue-700{% endif %}">
+                            {{ message }}
+                        </div>
+                    {% endfor %}
+                </div>
+            {% endif %}
+        {% endwith %}
+
+        <div class="mb-6 flex flex-wrap gap-2">
+            <a href="{{ url_for('add_rss_source_page') }}" class="inline-block bg-orange-500 text-white px-4 py-2 rounded-md hover:bg-orange-600 font-medium text-sm shadow-sm">+ 添加 RSS 源</a>
+            <a href="{{ url_for('index') }}" class="inline-block bg-gray-300 text-gray-800 px-4 py-2 rounded-md hover:bg-gray-400 font-medium text-sm shadow-sm">返回首页</a>
+        </div>
+
+        {% if sources %}
+            <div class="md:bg-white md:rounded-lg md:shadow-md overflow-x-auto">
+                <table class="w-full text-left">
+                    <thead class="hidden md:table-header-group">
+                        <tr class="bg-gray-200">
+                            <th class="p-3 text-xs font-medium text-gray-600 uppercase tracking-wider">名称</th>
+                            <th class="p-3 text-xs font-medium text-gray-600 uppercase tracking-wider">URL</th>
+                            <th class="p-3 text-xs font-medium text-gray-600 uppercase tracking-wider">抓取间隔</th>
+                            <th class="p-3 text-xs font-medium text-gray-600 uppercase tracking-wider">状态</th>
+                            <th class="p-3 text-xs font-medium text-gray-600 uppercase tracking-wider">上次抓取</th>
+                            <th class="p-3 text-xs font-medium text-gray-600 uppercase tracking-wider">下次抓取</th>
+                            <th class="p-3 text-xs font-medium text-gray-600 uppercase tracking-wider">操作</th>
+                        </tr>
+                    </thead>
+                    <tbody class="block md:table-row-group">
+                        {% for src in sources %}
+                            <tr class="block md:table-row bg-white rounded-lg shadow-md mb-4 md:bg-transparent md:shadow-none md:mb-0 md:border-b md:border-gray-200">
+                                <td class="block md:table-cell p-3 border-b md:border-b-0 border-gray-100">
+                                    <span class="font-semibold text-gray-600 md:hidden">名称: </span>
+                                    <span class="text-sm font-medium text-gray-900">{{ src.name }}</span>
+                                </td>
+                                <td class="block md:table-cell p-3 border-b md:border-b-0 border-gray-100">
+                                    <span class="font-semibold text-gray-600 md:hidden">URL: </span>
+                                    <span class="text-xs text-gray-500 break-all">{{ src.url[:60] }}{% if src.url|length > 60 %}...{% endif %}</span>
+                                </td>
+                                <td class="block md:table-cell p-3 border-b md:border-b-0 border-gray-100">
+                                    <span class="font-semibold text-gray-600 md:hidden">抓取间隔: </span>
+                                    {% if src.fetch_interval_minutes and src.fetch_interval_minutes > 0 %}
+                                        <span class="text-sm text-blue-700">每 {{ src.fetch_interval_minutes }} 分钟</span>
+                                    {% else %}
+                                        <span class="text-sm text-gray-400">手动</span>
+                                    {% endif %}
+                                </td>
+                                <td class="block md:table-cell p-3 border-b md:border-b-0 border-gray-100">
+                                    <span class="font-semibold text-gray-600 md:hidden">状态: </span>
+                                    {% if src.is_active %}
+                                        <span class="text-sm text-green-600 font-medium">活动</span>
+                                    {% else %}
+                                        <span class="text-sm text-red-600 font-medium">暂停</span>
+                                    {% endif %}
+                                </td>
+                                <td class="block md:table-cell p-3 border-b md:border-b-0 border-gray-100">
+                                    <span class="font-semibold text-gray-600 md:hidden">上次抓取: </span>
+                                    <span class="text-sm text-gray-500">{{ src.last_fetched_at | beijing_time }}</span>
+                                </td>
+                                <td class="block md:table-cell p-3 border-b md:border-b-0 border-gray-100">
+                                    <span class="font-semibold text-gray-600 md:hidden">下次抓取: </span>
+                                    <span class="text-sm text-gray-500">{{ src.next_fetch | beijing_time if src.next_fetch else '-' }}</span>
+                                </td>
+                                <td class="block md:table-cell p-3">
+                                    <span class="font-semibold text-gray-600 md:hidden">操作: </span>
+                                    <div class="flex flex-wrap gap-2 mt-1 md:mt-0">
+                                        <a href="{{ url_for('edit_rss_source_page', source_id=src.id) }}" class="text-blue-600 hover:text-blue-800 text-sm">编辑</a>
+                                        <a href="{{ url_for('source_news_page', source_id=src.id) }}" class="text-cyan-600 hover:text-cyan-800 text-sm">新闻</a>
+                                        <a href="{{ url_for('toggle_rss_source_page', source_id=src.id) }}" class="text-yellow-600 hover:text-yellow-800 text-sm">
+                                            {% if src.is_active %}暂停{% else %}激活{% endif %}
+                                        </a>
+                                        <a href="{{ url_for('delete_rss_source_page', source_id=src.id) }}" class="text-red-600 hover:text-red-800 text-sm" onclick="return confirm('确定要删除 RSS 源 \'{{ src.name }}\' 吗？关联的新闻条目也将被删除。');">删除</a>
+                                    </div>
+                                </td>
+                            </tr>
+                        {% endfor %}
+                    </tbody>
+                </table>
+            </div>
+        {% else %}
+            <div class="text-center py-12 bg-white rounded-lg shadow-md">
+                <p class="text-gray-500 text-lg mb-4">还没有添加任何 RSS 源。</p>
+                <a href="{{ url_for('add_rss_source_page') }}" class="inline-block bg-orange-500 text-white px-6 py-2 rounded-md hover:bg-orange-600">添加第一个 RSS 源</a>
+            </div>
+        {% endif %}
+    </div>
+</body>
+</html>

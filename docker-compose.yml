@@ -1,0 +1,12 @@
+version: '3.8'
+
+services:
+  rss-stock-pusher:
+    build: .                       # 在当前目录编译 Dockerfile
+    image: rss-stock-pusher:latest  # 编译后生成的镜像名
+    container_name: rss-stock-pusher
+    restart: always
+    ports:
+      - "5080:5000"
+    volumes:
+      - /root/rss_stock:/app/data

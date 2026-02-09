@@ -1,0 +1,108 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>{{ industry.name }} - 新闻条目</title>
+    <script src="https://cdn.tailwindcss.com"></script>
+</head>
+<body class="bg-gray-100 font-sans">
+    <div class="container mx-auto p-4 md:p-6 max-w-4xl">
+        <h1 class="text-3xl font-bold text-center text-gray-800 mb-2">{{ industry.name }} - 新闻条目</h1>
+        <p class="text-center text-gray-500 mb-4">共 {{ total_count }} 条新闻</p>
+
+        {% with messages = get_flashed_messages(with_categories=true) %}
+            {% if messages %}
+                <div class="mb-4 space-y-2">
+                    {% for category, message in messages %}
+                        <div class="p-3 rounded-md text-sm {% if category == 'success' %}bg-green-100 text-green-700{% elif category == 'error' %}bg-red-100 text-red-700{% else %}bg-blue-100 text-blue-700{% endif %}">
+                            {{ message }}
+                        </div>
+                    {% endfor %}
+                </div>
+            {% endif %}
+        {% endwith %}
+
+        <div class="mb-4 flex flex-wrap gap-2">
+            <a href="{{ url_for('industry_news', industry_id=industry.id, refresh=1) }}" class="inline-block bg-green-600 text-white px-4 py-2 rounded-md hover:bg-green-700 font-medium text-sm shadow-sm">刷新抓取</a>
+            <a href="{{ url_for('index') }}" class="inline-block bg-gray-300 text-gray-800 px-4 py-2 rounded-md hover:bg-gray-400 font-medium text-sm shadow-sm">返回首页</a>
+        </div>
+
+        {% if news_items %}
+            <div class="space-y-3">
+                {% for item in news_items %}
+                    <div class="bg-white p-4 rounded-lg shadow-sm">
+                        <div class="flex flex-col md:flex-row md:items-start md:justify-between gap-1 mb-1">
+                            <a href="{{ item.link }}" target="_blank" rel="noopener noreferrer"
+                               class="text-blue-700 hover:text-blue-900 font-medium text-sm leading-snug break-words">
+                                {{ item.title }}
+                            </a>
+                        </div>
+                        <div class="flex flex-wrap gap-3 text-xs text-gray-500 mb-2">
+                            <span>来源: {{ item.source_name }}</span>
+                            {% if item.published_at %}
+                                <span>发布: {{ item.published_at | beijing_time }}</span>
+                            {% endif %}
+                            <span>抓取: {{ item.fetched_at | beijing_time }}</span>
+                        </div>
+                        {% if item.content %}
+                            <details>
+                                <summary class="text-xs text-gray-400 cursor-pointer hover:text-gray-600">展开内容</summary>
+                                <p class="mt-1 text-sm text-gray-600 leading-relaxed">{{ item.content[:500] }}{% if item.content|length > 500 %}...{% endif %}</p>
+                            </details>
+                        {% endif %}
+                    </div>
+                {% endfor %}
+            </div>
+
+            <!-- 分页导航 -->
+            {% if total_pages > 1 %}
+                <div class="mt-6 flex justify-center items-center gap-2">
+                    {% if page > 1 %}
+                        <a href="{{ url_for('industry_news', industry_id=industry.id, page=page-1) }}"
+                           class="px-3 py-1 bg-white border border-gray-300 rounded-md text-sm text-gray-700 hover:bg-gray-50">上一页</a>
+                    {% endif %}
+
+                    {% set start_page = [1, page - 2] | max %}
+                    {% set end_page = [total_pages, page + 2] | min %}
+
+                    {% if start_page > 1 %}
+                        <a href="{{ url_for('industry_news', industry_id=industry.id, page=1) }}"
+                           class="px-3 py-1 bg-white border border-gray-300 rounded-md text-sm text-gray-700 hover:bg-gray-50">1</a>
+                        {% if start_page > 2 %}
+                            <span class="text-gray-400">...</span>
+                        {% endif %}
+                    {% endif %}
+
+                    {% for p in range(start_page, end_page + 1) %}
+                        {% if p == page %}
+                            <span class="px-3 py-1 bg-blue-600 text-white rounded-md text-sm font-medium">{{ p }}</span>
+                        {% else %}
+                            <a href="{{ url_for('industry_news', industry_id=industry.id, page=p) }}"
+                               class="px-3 py-1 bg-white border border-gray-300 rounded-md text-sm text-gray-700 hover:bg-gray-50">{{ p }}</a>
+                        {% endif %}
+                    {% endfor %}
+
+                    {% if end_page < total_pages %}
+                        {% if end_page < total_pages - 1 %}
+                            <span class="text-gray-400">...</span>
+                        {% endif %}
+                        <a href="{{ url_for('industry_news', industry_id=industry.id, page=total_pages) }}"
+                           class="px-3 py-1 bg-white border border-gray-300 rounded-md text-sm text-gray-700 hover:bg-gray-50">{{ total_pages }}</a>
+                    {% endif %}
+
+                    {% if page < total_pages %}
+                        <a href="{{ url_for('industry_news', industry_id=industry.id, page=page+1) }}"
+                           class="px-3 py-1 bg-white border border-gray-300 rounded-md text-sm text-gray-700 hover:bg-gray-50">下一页</a>
+                    {% endif %}
+                </div>
+            {% endif %}
+        {% else %}
+            <div class="text-center py-12 bg-white rounded-lg shadow-md">
+                <p class="text-gray-500 text-lg mb-4">暂无新闻条目。</p>
+                <a href="{{ url_for('industry_news', industry_id=industry.id, refresh=1) }}" class="inline-block bg-green-600 text-white px-6 py-2 rounded-md hover:bg-green-700">立即抓取</a>
+            </div>
+        {% endif %}
+    </div>
+</body>
+</html>

@@ -1,0 +1,130 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>{{ '编辑行业: ' + industry.name if industry else '添加行业' }}</title>
+    <script src="https://cdn.tailwindcss.com"></script>
+</head>
+<body class="bg-gray-100 font-sans">
+    <div class="container mx-auto p-4 md:p-6 max-w-3xl">
+        <h1 class="text-3xl font-bold text-center text-gray-800 mb-6">
+            {{ '编辑行业: ' + industry.name if industry else '添加新行业' }}
+        </h1>
+
+        {% with messages = get_flashed_messages(with_categories=true) %}
+            {% if messages %}
+                <div class="mb-4 space-y-2">
+                    {% for category, message in messages %}
+                        <div class="p-3 rounded-md text-sm {% if category == 'success' %}bg-green-100 text-green-700{% elif category == 'error' %}bg-red-100 text-red-700{% else %}bg-blue-100 text-blue-700{% endif %}">
+                            {{ message }}
+                        </div>
+                    {% endfor %}
+                </div>
+            {% endif %}
+        {% endwith %}
+
+        <form method="POST" action="{{ url_for('edit_industry_page', industry_id=industry.id) if industry else url_for('add_industry_page') }}" class="bg-white p-6 rounded-lg shadow-md">
+            <!-- 基本信息 -->
+            <div class="space-y-4 mb-6">
+                <div>
+                    <label class="block text-gray-700 font-medium mb-1" for="name">行业名称 <span class="text-red-500">*</span></label>
+                    <input type="text" id="name" name="name"
+                           value="{{ form_data.get('name', industry.name if industry else '') }}"
+                           placeholder="例如: 黄金、商业航天、美股科技"
+                           class="w-full p-2 border border-gray-300 rounded-md focus:outline-none focus:ring-2 focus:ring-blue-500" required>
+                </div>
+
+                <div>
+                    <label class="block text-gray-700 font-medium mb-1" for="bark_key">Bark Key <span class="text-red-500">*</span></label>
+                    <input type="text" id="bark_key" name="bark_key"
+                           value="{{ form_data.get('bark_key', industry.bark_key if industry else '') }}"
+                           class="w-full p-2 border border-gray-300 rounded-md focus:outline-none focus:ring-2 focus:ring-blue-500" required>
+                </div>
+
+                <div>
+                    <label class="block text-gray-700 font-medium mb-1" for="cron_expression">Cron 表达式 <span class="text-red-500">*</span></label>
+                    <input type="text" id="cron_expression" name="cron_expression"
+                           value="{{ form_data.get('cron_expression', industry.cron_expression if industry else '0 9 * * 1-5') }}"
+                           class="w-full p-2 border border-gray-300 rounded-md focus:outline-none focus:ring-2 focus:ring-blue-500 font-mono" required>
+                    <div class="mt-1 text-xs text-gray-500 space-y-1">
+                        <p>格式: 分 时 日 月 周 (北京时间)</p>
+                        <div class="flex flex-wrap gap-2">
+                            <button type="button" onclick="document.getElementById('cron_expression').value='0 9 * * 1-5'" class="bg-gray-100 px-2 py-0.5 rounded hover:bg-gray-200">工作日 9:00</button>
+                            <button type="button" onclick="document.getElementById('cron_expression').value='0 9,18 * * *'" class="bg-gray-100 px-2 py-0.5 rounded hover:bg-gray-200">每天 9:00/18:00</button>
+                            <button type="button" onclick="document.getElementById('cron_expression').value='0 */4 * * *'" class="bg-gray-100 px-2 py-0.5 rounded hover:bg-gray-200">每4小时</button>
+                            <button type="button" onclick="document.getElementById('cron_expression').value='0 8 * * 1'" class="bg-gray-100 px-2 py-0.5 rounded hover:bg-gray-200">每周一 8:00</button>
+                        </div>
+                    </div>
+                </div>
+
+                <div>
+                    <label class="block text-gray-700 font-medium mb-1" for="lookback_hours">新闻回溯小时数</label>
+                    <input type="number" id="lookback_hours" name="lookback_hours"
+                           value="{{ form_data.get('lookback_hours', industry.lookback_hours if industry else 24) }}"
+                           min="1" max="168"
+                           class="w-full p-2 border border-gray-300 rounded-md focus:outline-none focus:ring-2 focus:ring-blue-500">
+                    <p class="mt-1 text-xs text-gray-500">分析时回溯多少小时内的新闻 (默认 24)</p>
+                </div>
+
+                <div>
+                    <label class="block text-gray-700 font-medium mb-1" for="filter_keywords">关键词过滤</label>
+                    <input type="text" id="filter_keywords" name="filter_keywords"
+                           value="{{ form_data.get('filter_keywords', industry.filter_keywords if industry and industry.filter_keywords else '') }}"
+                           placeholder="例如: 黄金,金价,贵金属"
+                           class="w-full p-2 border border-gray-300 rounded-md focus:outline-none focus:ring-2 focus:ring-blue-500">
+                    <p class="mt-1 text-xs text-gray-500">多个关键词用逗号分隔，留空表示不过滤。只有标题或内容包含至少一个关键词的新闻才会参与分析。</p>
+                </div>
+
+                <div>
+                    <label class="block text-gray-700 font-medium mb-1" for="gemini_prompt">自定义分析 Prompt (可选)</label>
+                    <textarea id="gemini_prompt" name="gemini_prompt" rows="6"
+                              class="w-full p-2 border border-gray-300 rounded-md focus:outline-none focus:ring-2 focus:ring-blue-500 text-sm font-mono"
+                              placeholder="留空使用默认 Prompt。支持变量: {industry_name}, {news_content}, {news_count}, {analysis_time}">{{ form_data.get('gemini_prompt', industry.gemini_prompt if industry and industry.gemini_prompt else '') }}</textarea>
+                </div>
+            </div>
+
+            <!-- 关联 RSS 源 -->
+            <div class="border-t pt-4 mb-6">
+                <div class="flex items-center justify-between mb-3">
+                    <h2 class="text-lg font-semibold text-gray-800">关联 RSS 源</h2>
+                    <a href="{{ url_for('rss_sources_page') }}" class="text-blue-600 hover:text-blue-800 text-sm">管理 RSS 源 &rarr;</a>
+                </div>
+
+                {% if all_sources %}
+                    <p class="text-sm text-gray-500 mb-2">勾选要关联到此行业的 RSS 源（同一个源可被多个行业共享）：</p>
+                    <div class="space-y-2 max-h-64 overflow-y-auto border border-gray-200 rounded-md p-2">
+                        {% for source in all_sources %}
+                            <label class="flex items-center gap-2 p-2 rounded cursor-pointer hover:bg-gray-50">
+                                <input type="checkbox" name="source_ids[]" value="{{ source.id }}"
+                                       {% if source.id in selected_source_ids %}checked{% endif %}
+                                       class="h-4 w-4 text-blue-600 border-gray-300 rounded">
+                                <span class="text-sm text-gray-700 flex-1">
+                                    <strong>{{ source.name }}</strong>
+                                    <span class="text-gray-400 text-xs break-all ml-1">{{ source.url[:80] }}{% if source.url|length > 80 %}...{% endif %}</span>
+                                    {% if source.fetch_interval_minutes and source.fetch_interval_minutes > 0 %}
+                                        <span class="text-xs bg-blue-100 text-blue-700 px-1 rounded ml-1">每{{ source.fetch_interval_minutes }}分钟</span>
+                                    {% endif %}
+                                    {% if not source.is_active %}
+                                        <span class="text-xs bg-red-100 text-red-700 px-1 rounded ml-1">已暂停</span>
+                                    {% endif %}
+                                </span>
+                            </label>
+                        {% endfor %}
+                    </div>
+                {% else %}
+                    <p class="text-sm text-gray-500">暂无 RSS 源，请先在 <a href="{{ url_for('add_rss_source_page') }}" class="text-blue-600 hover:text-blue-800">RSS 源管理</a> 中添加。</p>
+                {% endif %}
+            </div>
+
+            <!-- 操作按钮 -->
+            <div class="flex space-x-4">
+                <button type="submit" class="flex-1 bg-blue-600 text-white px-4 py-2 rounded-md hover:bg-blue-700">
+                    {{ '保存更改' if industry else '添加行业' }}
+                </button>
+                <a href="{{ url_for('index') }}" class="flex-1 text-center bg-gray-300 text-gray-800 px-4 py-2 rounded-md hover:bg-gray-400">取消</a>
+            </div>
+        </form>
+    </div>
+</body>
+</html>

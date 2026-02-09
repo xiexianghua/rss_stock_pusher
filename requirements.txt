@@ -1,0 +1,9 @@
+Flask
+feedparser
+requests
+APScheduler
+beautifulsoup4
+gunicorn
+google-genai 
+aiohttp
+paho-mqtt
