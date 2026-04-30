@@ -40,3 +40,31 @@
     ```bash
     docker logs my-rss-pusher
     ```
+
+## AI 分析配置
+
+进入首页的 **AI 分析配置** 页面后，可以选择行业分析使用的模型服务商：
+
+- **Gemini**：沿用原来的 Gemini API Key、模型和 Google Search Grounding 配置。
+- **OpenAI 兼容 API**：适用于 OpenAI、第三方中转或其他支持 `/v1/chat/completions` 的服务商。
+
+Gemini 和 OpenAI 兼容 API 的 API Key 会分别保存；切换服务商不会覆盖另一个服务商已经配置好的 Key。
+
+切换到 OpenAI 兼容 API 时需要填写：
+
+- **API Key**：当前服务商提供的密钥。
+- **模型**：服务商提供的模型名，例如 `gpt-4o-mini`、`deepseek-chat` 等。
+- **OpenAI 兼容 Base URL**：需要包含 `/v1`，例如 `https://api.openai.com/v1` 或第三方服务商给出的兼容地址。
+- **请求超时（秒）**：默认 60 秒，可按服务商响应速度调整。
+
+保存有效的 API Key 和 Base URL 后，页面会自动尝试请求 `{Base URL}/models` 获取可用模型并提供下拉选择；如果服务商不支持模型列表接口，也可以继续手动填写模型名。
+
+这样当免费的 Gemini API 出现额度不足、资源紧张或超时时，可以在页面中直接切换到 OpenAI 兼容服务继续完成行业分析。
+
+## Bark 推送长度
+
+行业分析报告较长时，程序会按段发送 Bark Markdown，避免单条推送内容过大导致 Bark/APNs 拒收。默认每段最多约 1000 个字符，可通过环境变量调整：
+
+```bash
+BARK_MARKDOWN_CHUNK_SIZE=1000
+```

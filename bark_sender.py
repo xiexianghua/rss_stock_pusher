@@ -70,8 +70,13 @@ def send_bark_notification(device_key, body, title="", sound="", icon="", group=
     logger.debug(f"发送 Bark 请求到 {api_url}，Payload: {log_payload}")
 
     try:
-        response = requests.post(api_url, data=json.dumps(payload), headers=headers, timeout=10) # 添加超时
-        response_json = response.json()
+        response = requests.post(api_url, json=payload, headers=headers, timeout=10) # 添加超时
+        try:
+            response_json = response.json()
+        except ValueError:
+            response_text = response.text[:500]
+            logger.error(f"解析 Bark API ({api_url}) 响应时发生错误。状态码: {response.status_code}, 响应内容: {response_text}, Title: {title[:30]}")
+            return False, {"error": "JSONDecodeError", "status_code": response.status_code, "response_text": response_text}
 
         if response.status_code == 200 and response_json.get("code") == 200:
             logger.info(f"Bark 通知发送成功！消息 ID: {response_json.get('messageid', 'N/A')}, Title: {title[:30]}")
@@ -85,9 +90,6 @@ def send_bark_notification(device_key, body, title="", sound="", icon="", group=
     except requests.exceptions.RequestException as e:
         logger.error(f"请求 Bark API ({api_url}) 时发生错误: {e}, Title: {title[:30]}")
         return False, {"error": str(e)}
-    except json.JSONDecodeError:
-        logger.error(f"解析 Bark API ({api_url}) 响应时发生错误。响应内容: {response.text}, Title: {title[:30]}")
-        return False, {"error": "JSONDecodeError", "response_text": response.text}
 
 if __name__ == "__main__":
     # 配置基本日志以便在直接运行时看到 bark_sender 的日志输出
