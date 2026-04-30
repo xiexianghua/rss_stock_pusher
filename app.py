@@ -8,6 +8,7 @@ import hashlib
 import json
 from datetime import datetime, timezone, timedelta
 import feedparser
+import requests
 import aiohttp
 import asyncio
 from flask import Flask, render_template, request, redirect, url_for, flash
@@ -65,6 +66,8 @@ from database import (
 
 APP_SECRET_KEY = os.environ.get('APP_SECRET_KEY', os.urandom(24))
 FEED_REQUEST_TIMEOUT = int(os.environ.get('FEED_REQUEST_TIMEOUT', 20))
+BARK_MARKDOWN_CHUNK_SIZE = int(os.environ.get('BARK_MARKDOWN_CHUNK_SIZE', 1000))
+OPENAI_COMPATIBLE_DEFAULT_MODEL = 'gpt-4o-mini'
 
 # --- 北京时区定义 ---
 BEIJING_TZ = timezone(timedelta(hours=8), 'Asia/Shanghai')
@@ -327,7 +330,164 @@ def fetch_all_sources_for_industry(industry_id, skip_auto_fetched=False):
     return total_new
 
 
-# ==================== Gemini 分析引擎 ====================
+# ==================== AI 分析引擎 ====================
+
+def get_ai_config_value(config, key, default=None):
+    if not config:
+        return default
+    try:
+        if key in config.keys():
+            value = config[key]
+            return default if value is None else value
+    except (AttributeError, KeyError):
+        pass
+    return default
+
+
+def normalize_ai_provider(provider):
+    if provider == 'openai_compatible':
+        return 'openai_compatible'
+    return 'gemini'
+
+
+def get_request_timeout(config):
+    request_timeout = get_ai_config_value(config, 'request_timeout', 60)
+    try:
+        request_timeout = int(request_timeout)
+    except (TypeError, ValueError):
+        request_timeout = 60
+    if request_timeout <= 0:
+        request_timeout = 60
+    return request_timeout
+
+
+def fetch_openai_compatible_models(api_key, base_url, request_timeout=60):
+    base_url = (base_url or '').strip().rstrip('/')
+    if not api_key or not base_url:
+        return []
+    if not base_url.startswith(('http://', 'https://')):
+        raise ValueError('OpenAI 兼容 Base URL 必须以 http:// 或 https:// 开头。')
+
+    response = requests.get(
+        f"{base_url}/models",
+        headers={'Authorization': f"Bearer {api_key}"},
+        timeout=request_timeout,
+    )
+    response.raise_for_status()
+    data = response.json()
+    models = []
+    for item in data.get('data', []):
+        model_id = item.get('id') if isinstance(item, dict) else None
+        if model_id:
+            models.append(model_id)
+    return sorted(set(models))
+
+
+def split_text_by_length(text, max_length):
+    if not text:
+        return ['']
+    max_length = max(200, int(max_length or 1000))
+    chunks = []
+    remaining = text.strip()
+    while remaining:
+        if len(remaining) <= max_length:
+            chunks.append(remaining)
+            break
+        split_at = remaining.rfind('\n\n', 0, max_length)
+        if split_at < max_length // 2:
+            split_at = remaining.rfind('\n', 0, max_length)
+        if split_at < max_length // 2:
+            split_at = max_length
+        chunks.append(remaining[:split_at].strip())
+        remaining = remaining[split_at:].strip()
+    return chunks
+
+
+def send_bark_markdown_chunks(device_key, title, markdown, sound='', group=''):
+    chunks = split_text_by_length(markdown, BARK_MARKDOWN_CHUNK_SIZE)
+    total = len(chunks)
+    responses = []
+
+    for index, chunk in enumerate(chunks, 1):
+        chunk_title = title if total == 1 else f"{title} ({index}/{total})"
+        success, response_data = send_bark_notification(
+            device_key=device_key,
+            title=chunk_title,
+            body='',
+            markdown=chunk,
+            sound=sound,
+            group=group,
+        )
+        responses.append(response_data)
+        if not success:
+            return False, response_data, index, total
+
+    return True, {'parts': total, 'responses': responses}, total, total
+
+
+def generate_with_gemini(config, prompt):
+    if not genai or not types:
+        raise RuntimeError("Gemini 库未加载，无法进行分析。")
+
+    client = genai.Client(api_key=config['api_key'])
+
+    config_kwargs = {}
+    if config['use_google_search']:
+        grounding_tool = types.Tool(google_search=types.GoogleSearch())
+        config_kwargs['tools'] = [grounding_tool]
+
+    generate_config = types.GenerateContentConfig(**config_kwargs)
+    model_name = config['model'] or 'gemini-2.5-flash'
+    response = client.models.generate_content(
+        model=model_name,
+        contents=prompt,
+        config=generate_config,
+    )
+    return response.text, model_name
+
+
+def generate_with_openai_compatible(config, prompt):
+    base_url = get_ai_config_value(config, 'openai_base_url', '').strip().rstrip('/')
+    if not base_url:
+        raise ValueError("未配置 OpenAI 兼容 API Base URL。")
+
+    model_name = (config['model'] or OPENAI_COMPATIBLE_DEFAULT_MODEL).strip()
+    request_timeout = get_request_timeout(config)
+
+    response = requests.post(
+        f"{base_url}/chat/completions",
+        headers={
+            'Authorization': f"Bearer {config['api_key']}",
+            'Content-Type': 'application/json',
+        },
+        json={
+            'model': model_name,
+            'messages': [
+                {'role': 'user', 'content': prompt},
+            ],
+            'temperature': 0.2,
+        },
+        timeout=request_timeout,
+    )
+    response.raise_for_status()
+    data = response.json()
+    try:
+        content = data['choices'][0]['message']['content']
+    except (KeyError, IndexError, TypeError) as e:
+        raise ValueError(f"OpenAI 兼容 API 返回格式异常: {data}") from e
+    if not isinstance(content, str) or not content.strip():
+        raise ValueError(f"OpenAI 兼容 API 返回内容为空: {data}")
+    return content, model_name
+
+
+def generate_analysis_text(config, prompt):
+    provider = normalize_ai_provider(get_ai_config_value(config, 'provider', 'gemini'))
+    if provider == 'openai_compatible':
+        analysis_text, model_name = generate_with_openai_compatible(config, prompt)
+        return analysis_text, 'OpenAI兼容', model_name
+
+    analysis_text, model_name = generate_with_gemini(config, prompt)
+    return analysis_text, 'Gemini', model_name
 
 def run_industry_analysis(industry_id, is_test=False):
     """对某行业执行完整分析流程"""
@@ -340,11 +500,14 @@ def run_industry_analysis(industry_id, is_test=False):
         logger.info(f"行业 '{industry['name']}' 未激活，跳过分析。")
         return
 
-    gemini_cfg = get_gemini_config()
-    if not gemini_cfg or not gemini_cfg['api_key']:
-        logger.warning("未配置 Gemini API Key，跳过分析。")
+    ai_cfg = get_gemini_config()
+    provider = normalize_ai_provider(get_ai_config_value(ai_cfg, 'provider', 'gemini'))
+    provider_label = 'OpenAI 兼容 API' if provider == 'openai_compatible' else 'Gemini'
+
+    if not ai_cfg or not ai_cfg['api_key']:
+        logger.warning(f"未配置 {provider_label} API Key，跳过分析。")
         return
-    if not genai or not types:
+    if provider == 'gemini' and (not genai or not types):
         logger.error("Gemini 库未加载，无法进行分析。")
         return
 
@@ -384,31 +547,21 @@ def run_industry_analysis(industry_id, is_test=False):
     final_prompt = final_prompt.replace('{news_count}', str(len(news_items)))
     final_prompt = final_prompt.replace('{analysis_time}', analysis_time)
 
-    # Step 4: 调用 Gemini
+    # Step 4: 调用 AI 模型
     try:
-        client = genai.Client(api_key=gemini_cfg['api_key'])
-
-        config_kwargs = {}
-        if gemini_cfg['use_google_search']:
-            grounding_tool = types.Tool(google_search=types.GoogleSearch())
-            config_kwargs['tools'] = [grounding_tool]
-
-        config = types.GenerateContentConfig(**config_kwargs)
-
-        model_name = gemini_cfg['model'] or 'gemini-2.5-flash'
-        response = client.models.generate_content(
-            model=model_name,
-            contents=final_prompt,
-            config=config,
-        )
-        analysis_text = response.text
-        logger.info(f"Gemini 分析完成: 行业 '{industry['name']}' (Model: {model_name})")
+        analysis_text, active_provider_label, model_name = generate_analysis_text(ai_cfg, final_prompt)
+        logger.info(f"{active_provider_label} 分析完成: 行业 '{industry['name']}' (Model: {model_name})")
 
     except Exception as e:
         if ClientError and isinstance(e, ClientError) and e.code == 429:
             logger.warning(f"Gemini API 限额已达 (429): {e.message}")
+        elif isinstance(e, requests.exceptions.Timeout):
+            logger.error(f"调用 {provider_label} 分析行业 '{industry['name']}' 超时: {e}")
+        elif isinstance(e, requests.exceptions.HTTPError):
+            error_body = e.response.text[:500] if e.response is not None else ''
+            logger.error(f"调用 {provider_label} 分析行业 '{industry['name']}' 返回 HTTP 错误: {e} {error_body}")
         else:
-            logger.error(f"调用 Gemini API 分析行业 '{industry['name']}' 失败: {e}", exc_info=True)
+            logger.error(f"调用 {provider_label} 分析行业 '{industry['name']}' 失败: {e}", exc_info=True)
         return
 
     # Step 5: 解析信号
@@ -433,17 +586,16 @@ def run_industry_analysis(industry_id, is_test=False):
     test_prefix = "[测试] " if is_test else ""
     bark_title = f"{test_prefix}{industry['name']} | 信号: {signal_text}"
 
-    success, response_data = send_bark_notification(
+    success, response_data, failed_part, total_parts = send_bark_markdown_chunks(
         device_key=industry['bark_key'],
         title=bark_title,
-        body="",
-        markdown=analysis_text[:2000],
         sound="glass",
-        group=f"舆情-{industry['name']}"
+        group=f"舆情-{industry['name']}",
+        markdown=analysis_text,
     )
 
     if success:
-        logger.info(f"Bark 推送成功: {industry['name']} | 信号: {signal_text}")
+        logger.info(f"Bark 推送成功: {industry['name']} | 信号: {signal_text} | 分段: {total_parts}")
         
         # 构建 MQTT 消息 - 使用 body 字段而不是 content
         mqtt_payload = {
@@ -456,7 +608,7 @@ def run_industry_analysis(industry_id, is_test=False):
         }
         send_mqtt_notification(mqtt_payload)
     else:
-        logger.error(f"Bark 推送失败: {industry['name']} | 错误: {response_data.get('message', '未知错误')}")
+        logger.error(f"Bark 推送失败: {industry['name']} | 分段: {failed_part}/{total_parts} | 错误: {response_data.get('message', response_data.get('error', '未知错误'))}")
 
     gc.collect()
 
@@ -754,9 +906,11 @@ def test_industry_analysis(industry_id):
         flash("未找到该行业。", 'error')
         return redirect(url_for('index'))
 
-    gemini_cfg = get_gemini_config()
-    if not gemini_cfg or not gemini_cfg['api_key']:
-        flash('未配置 Gemini API Key，请先在 Gemini 配置页面设置。', 'error')
+    ai_cfg = get_gemini_config()
+    provider = normalize_ai_provider(get_ai_config_value(ai_cfg, 'provider', 'gemini'))
+    provider_label = 'OpenAI 兼容 API' if provider == 'openai_compatible' else 'Gemini'
+    if not ai_cfg or not ai_cfg['api_key']:
+        flash(f'未配置 {provider_label} API Key，请先在 AI 分析配置页面设置。', 'error')
         return redirect(url_for('index'))
 
     flash(f"正在测试分析行业 '{industry['name']}'... 请检查 Bark 推送。", 'info')
@@ -967,30 +1121,82 @@ def source_news_page(source_id):
 @app.route('/gemini_config', methods=['GET', 'POST'])
 def gemini_config_page():
     if request.method == 'POST':
-        current_cfg = get_gemini_config()
-
+        existing_config = get_gemini_config()
+        provider = normalize_ai_provider(request.form.get('provider', 'gemini').strip())
         form_api_key = request.form.get('api_key', '').strip()
         api_key_hidden = request.form.get('api_key_hidden', '').strip()
-        model = request.form.get('model', 'gemini-2.5-flash').strip()
+        api_key_hidden_provider = normalize_ai_provider(request.form.get('api_key_hidden_provider', provider).strip())
+        default_model = 'gemini-2.5-flash' if provider == 'gemini' else 'gpt-4o-mini'
+        model = request.form.get('model', default_model).strip() or default_model
+        if provider == 'openai_compatible' and model.startswith('gemini-'):
+            model = 'gpt-4o-mini'
         use_google_search = 'use_google_search' in request.form
+        openai_base_url = request.form.get('openai_base_url', '').strip().rstrip('/') or None
+        request_timeout_str = request.form.get('request_timeout', '60').strip()
 
         if form_api_key == '********':
-            actual_api_key = api_key_hidden
+            if api_key_hidden_provider == provider:
+                actual_api_key = api_key_hidden
+            elif provider == 'openai_compatible':
+                actual_api_key = get_ai_config_value(existing_config, 'openai_api_key', '')
+            else:
+                actual_api_key = get_ai_config_value(existing_config, 'gemini_api_key', '')
         else:
             actual_api_key = form_api_key
 
-        if save_gemini_config(actual_api_key, model, use_google_search):
-            flash('Gemini 配置已保存。', 'success')
+        try:
+            request_timeout = int(request_timeout_str)
+            if request_timeout <= 0:
+                raise ValueError
+        except ValueError:
+            flash('请求超时时间必须是大于 0 的整数秒。', 'error')
+            config_data = {
+                'provider': provider,
+                'api_key': actual_api_key,
+                'model': model,
+                'use_google_search': use_google_search,
+                'openai_base_url': openai_base_url,
+                'request_timeout': request_timeout_str,
+            }
+            return render_template('gemini_config.html', config=config_data, available_models=[])
+
+        if provider == 'openai_compatible' and not openai_base_url:
+            flash('使用 OpenAI 兼容 API 时必须填写 Base URL，例如 https://api.openai.com/v1。', 'error')
+            config_data = {
+                'provider': provider,
+                'api_key': actual_api_key,
+                'model': model,
+                'use_google_search': use_google_search,
+                'openai_base_url': openai_base_url,
+                'request_timeout': request_timeout,
+            }
+            return render_template('gemini_config.html', config=config_data, available_models=[])
+
+        if provider == 'openai_compatible' and not openai_base_url.startswith(('http://', 'https://')):
+            flash('OpenAI 兼容 Base URL 必须以 http:// 或 https:// 开头。', 'error')
+            config_data = {
+                'provider': provider,
+                'api_key': actual_api_key,
+                'model': model,
+                'use_google_search': use_google_search,
+                'openai_base_url': openai_base_url,
+                'request_timeout': request_timeout,
+            }
+            return render_template('gemini_config.html', config=config_data, available_models=[])
+
+        if save_gemini_config(actual_api_key, model, use_google_search, provider, openai_base_url, request_timeout):
+            flash('AI 分析配置已保存。', 'success')
         else:
-            flash('保存 Gemini 配置失败。', 'error')
+            flash('保存 AI 分析配置失败。', 'error')
 
         return redirect(url_for('gemini_config_page'))
 
     config = get_gemini_config()
+    provider = normalize_ai_provider(get_ai_config_value(config, 'provider', 'gemini'))
 
-    # 获取可用模型列表
     available_models = []
-    if config and config['api_key'] and genai:
+    model_fetch_error = None
+    if provider == 'gemini' and config and config['api_key'] and genai:
         try:
             client = genai.Client(api_key=config['api_key'])
             for model in client.models.list():
@@ -999,8 +1205,21 @@ def gemini_config_page():
             available_models.sort()
         except Exception as e:
             logger.error(f"获取模型列表失败: {e}")
+    elif provider == 'openai_compatible' and config and config['api_key'] and get_ai_config_value(config, 'openai_base_url'):
+        try:
+            available_models = fetch_openai_compatible_models(
+                api_key=config['api_key'],
+                base_url=config['openai_base_url'],
+                request_timeout=get_request_timeout(config),
+            )
+            if config['model'] and config['model'] not in available_models:
+                available_models.insert(0, config['model'])
+        except Exception as e:
+            logger.error(f"获取 OpenAI 兼容模型列表失败: {e}")
+            model_fetch_error = f"获取 OpenAI 兼容模型列表失败：{e}。如果服务商不支持 /models，请手动填写模型名。"
 
-    return render_template('gemini_config.html', config=config, available_models=available_models)
+    return render_template('gemini_config.html', config=config, available_models=available_models,
+                           model_fetch_error=model_fetch_error)
 
 
 @app.route('/mqtt_config', methods=['GET', 'POST'])

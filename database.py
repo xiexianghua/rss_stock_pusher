@@ -316,8 +316,13 @@ def init_db():
                 CREATE TABLE IF NOT EXISTS gemini_config (
                     id INTEGER PRIMARY KEY,
                     api_key TEXT,
+                    gemini_api_key TEXT,
+                    openai_api_key TEXT,
                     model TEXT DEFAULT 'gemini-2.5-flash',
-                    use_google_search BOOLEAN NOT NULL DEFAULT 1
+                    use_google_search BOOLEAN NOT NULL DEFAULT 1,
+                    provider TEXT NOT NULL DEFAULT 'gemini',
+                    openai_base_url TEXT,
+                    request_timeout INTEGER NOT NULL DEFAULT 60
                 )
             ''')
             conn.execute('''
@@ -344,6 +349,28 @@ def init_db():
 
             # --- 列迁移 ---
             _add_column_if_not_exists(conn, 'industries', 'filter_keywords', 'TEXT')
+            _add_column_if_not_exists(conn, 'gemini_config', 'provider', "TEXT NOT NULL DEFAULT 'gemini'")
+            _add_column_if_not_exists(conn, 'gemini_config', 'openai_base_url', 'TEXT')
+            _add_column_if_not_exists(conn, 'gemini_config', 'request_timeout', 'INTEGER NOT NULL DEFAULT 60')
+            _add_column_if_not_exists(conn, 'gemini_config', 'gemini_api_key', 'TEXT')
+            _add_column_if_not_exists(conn, 'gemini_config', 'openai_api_key', 'TEXT')
+
+            conn.execute('''
+                UPDATE gemini_config
+                SET gemini_api_key = CASE
+                        WHEN provider != 'openai_compatible'
+                             AND COALESCE(gemini_api_key, '') = ''
+                        THEN api_key
+                        ELSE gemini_api_key
+                    END,
+                    openai_api_key = CASE
+                        WHEN provider = 'openai_compatible'
+                             AND COALESCE(openai_api_key, '') = ''
+                        THEN api_key
+                        ELSE openai_api_key
+                    END
+                WHERE id = 1
+            ''')
 
             # --- 数据迁移: industry_sources → rss_sources + industry_rss_map ---
             _migrate_to_shared_sources(conn)
@@ -787,22 +814,53 @@ def get_gemini_config():
     try:
         with get_db_connection() as conn:
             config = conn.execute("SELECT * FROM gemini_config WHERE id = 1").fetchone()
-            return config
+            if not config:
+                return None
+
+            config_data = dict(config)
+            provider = config_data.get('provider') or 'gemini'
+            gemini_api_key = config_data.get('gemini_api_key')
+            openai_api_key = config_data.get('openai_api_key')
+            legacy_api_key = config_data.get('api_key')
+
+            if provider == 'openai_compatible':
+                if not openai_api_key:
+                    openai_api_key = legacy_api_key
+                    config_data['openai_api_key'] = openai_api_key
+                config_data['api_key'] = openai_api_key
+            else:
+                if not gemini_api_key:
+                    gemini_api_key = legacy_api_key
+                    config_data['gemini_api_key'] = gemini_api_key
+                config_data['api_key'] = gemini_api_key
+
+            return config_data
     except sqlite3.Error as e:
-        logger.error(f"获取 Gemini 配置时发生数据库错误: {e}")
+        logger.error(f"获取 AI 分析配置时发生数据库错误: {e}")
         return None
 
-def save_gemini_config(api_key, model, use_google_search):
+def save_gemini_config(api_key, model, use_google_search, provider='gemini', openai_base_url=None, request_timeout=60):
     try:
         with get_db_connection() as conn:
+            existing = conn.execute("SELECT * FROM gemini_config WHERE id = 1").fetchone()
+            gemini_api_key = existing['gemini_api_key'] if existing and 'gemini_api_key' in existing.keys() else None
+            openai_api_key = existing['openai_api_key'] if existing and 'openai_api_key' in existing.keys() else None
+
+            if provider == 'openai_compatible':
+                openai_api_key = api_key
+            else:
+                gemini_api_key = api_key
+
             conn.execute(
-                """UPDATE gemini_config SET api_key = ?, model = ?, use_google_search = ? WHERE id = 1""",
-                (api_key, model, use_google_search)
+                """UPDATE gemini_config
+                   SET api_key = ?, gemini_api_key = ?, openai_api_key = ?, model = ?, use_google_search = ?, provider = ?, openai_base_url = ?, request_timeout = ?
+                   WHERE id = 1""",
+                (api_key, gemini_api_key, openai_api_key, model, use_google_search, provider, openai_base_url, request_timeout)
             )
             conn.commit()
             return True
     except sqlite3.Error as e:
-        logger.error(f"保存 Gemini 配置时发生数据库错误: {e}")
+        logger.error(f"保存 AI 分析配置时发生数据库错误: {e}")
         return False
 
 

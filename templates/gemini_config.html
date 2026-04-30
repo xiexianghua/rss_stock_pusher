@@ -3,12 +3,12 @@
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
-    <title>Gemini 配置</title>
+    <title>AI 分析配置</title>
     <script src="https://cdn.tailwindcss.com"></script>
 </head>
 <body class="bg-gray-100 font-sans">
     <div class="container mx-auto p-4 md:p-6 max-w-2xl">
-        <h1 class="text-3xl font-bold text-center text-gray-800 mb-6">Gemini 配置</h1>
+        <h1 class="text-3xl font-bold text-center text-gray-800 mb-6">AI 分析配置</h1>
 
         {% with messages = get_flashed_messages(with_categories=true) %}
             {% if messages %}
@@ -25,13 +25,25 @@
         <form method="POST" action="{{ url_for('gemini_config_page') }}" class="bg-white p-6 rounded-lg shadow-md">
             <div class="space-y-4">
                 <div>
-                    <label for="api_key" class="block text-gray-700 font-medium mb-1">Gemini API Key</label>
+                    <label for="provider" class="block text-gray-700 font-medium mb-1">分析服务商</label>
+                    <select name="provider" id="provider" class="w-full p-2 border border-gray-300 rounded-md focus:outline-none focus:ring-2 focus:ring-blue-500">
+                        <option value="gemini" {% if not config or not config.provider or config.provider == 'gemini' %}selected{% endif %}>Gemini</option>
+                        <option value="openai_compatible" {% if config and config.provider == 'openai_compatible' %}selected{% endif %}>OpenAI 兼容 API</option>
+                    </select>
+                    <p class="mt-1 text-xs text-gray-500">当 Gemini 免费额度紧张、超时或 429 时，可切换到任意支持 /v1/chat/completions 的服务商。</p>
+                </div>
+
+                <div>
+                    <label for="api_key" id="api_key_label" class="block text-gray-700 font-medium mb-1">API Key</label>
                     <input type="text" name="api_key" id="api_key"
                            value="{{ '********' if config and config.api_key else '' }}"
-                           placeholder="请输入 Gemini API Key"
+                           placeholder="请输入当前服务商的 API Key"
+                           data-has-gemini-api-key="{{ 'true' if config and config.gemini_api_key else 'false' }}"
+                           data-has-openai-api-key="{{ 'true' if config and config.openai_api_key else 'false' }}"
                            class="w-full p-2 border border-gray-300 rounded-md focus:outline-none focus:ring-2 focus:ring-blue-500">
                     {% if config and config.api_key %}
                         <input type="hidden" name="api_key_hidden" value="{{ config.api_key }}">
+                        <input type="hidden" name="api_key_hidden_provider" value="{{ config.provider or 'gemini' }}">
                     {% endif %}
                 </div>
 
@@ -43,19 +55,43 @@
                                 <option value="{{ m }}" {% if config and config.model == m %}selected{% endif %}>{{ m }}</option>
                             {% endfor %}
                         </select>
+                        <p id="model_help" class="mt-1 text-xs text-gray-500">已根据当前 API Key 和 Base URL 自动获取可用模型。</p>
                     {% else %}
                         <input type="text" name="model" id="model"
                                value="{{ config.model if config and config.model else 'gemini-2.5-flash' }}"
                                class="w-full p-2 border border-gray-300 rounded-md focus:outline-none focus:ring-2 focus:ring-blue-500">
-                        <p class="mt-1 text-xs text-gray-500">配置有效的 API Key 后将显示可选模型列表</p>
+                        <p id="model_help" class="mt-1 text-xs text-gray-500">保存有效 API Key 和 Base URL 后会尝试自动显示可选模型；如果服务商不支持模型列表，请手动填写模型名。</p>
+                    {% endif %}
+                    {% if model_fetch_error %}
+                        <p class="mt-1 text-xs text-yellow-600">{{ model_fetch_error }}</p>
                     {% endif %}
                 </div>
 
-                <div class="flex items-center">
-                    <input type="checkbox" id="use_google_search" name="use_google_search"
-                           class="h-4 w-4 text-blue-600 border-gray-300 rounded"
-                           {% if not config or config.use_google_search %}checked{% endif %}>
-                    <label for="use_google_search" class="ml-2 text-gray-700 font-medium">启用 Google Search (Grounding)</label>
+                <div data-provider-section="openai_compatible">
+                    <label for="openai_base_url" class="block text-gray-700 font-medium mb-1">OpenAI 兼容 Base URL</label>
+                    <input type="text" name="openai_base_url" id="openai_base_url"
+                           value="{{ config.openai_base_url if config and config.openai_base_url else '' }}"
+                           placeholder="例如 https://api.openai.com/v1 或 https://你的服务商/v1"
+                           class="w-full p-2 border border-gray-300 rounded-md focus:outline-none focus:ring-2 focus:ring-blue-500">
+                    <p class="mt-1 text-xs text-gray-500">仅选择 OpenAI 兼容 API 时必填，程序会请求 Base URL + /chat/completions。</p>
+                </div>
+
+                <div data-provider-section="openai_compatible">
+                    <label for="request_timeout" class="block text-gray-700 font-medium mb-1">请求超时（秒）</label>
+                    <input type="number" min="1" name="request_timeout" id="request_timeout"
+                           value="{{ config.request_timeout if config and config.request_timeout else 60 }}"
+                           class="w-full p-2 border border-gray-300 rounded-md focus:outline-none focus:ring-2 focus:ring-blue-500">
+                    <p class="mt-1 text-xs text-gray-500">建议 30-120 秒；用于 OpenAI 兼容 API 请求，避免长时间卡住分析任务。</p>
+                </div>
+
+                <div data-provider-section="gemini">
+                    <div class="flex items-center">
+                        <input type="checkbox" id="use_google_search" name="use_google_search"
+                               class="h-4 w-4 text-blue-600 border-gray-300 rounded"
+                               {% if not config or config.use_google_search %}checked{% endif %}>
+                        <label for="use_google_search" class="ml-2 text-gray-700 font-medium">启用 Google Search (Grounding)</label>
+                    </div>
+                    <p class="mt-1 text-xs text-gray-500">此选项仅 Gemini 生效。</p>
                 </div>
             </div>
 
@@ -65,5 +101,59 @@
             </div>
         </form>
     </div>
+    <script>
+        document.addEventListener('DOMContentLoaded', function () {
+            const providerSelect = document.getElementById('provider');
+            const apiKeyInput = document.getElementById('api_key');
+            const apiKeyLabel = document.getElementById('api_key_label');
+            const modelInput = document.getElementById('model');
+            const modelHelp = document.getElementById('model_help');
+            const providerSections = document.querySelectorAll('[data-provider-section]');
+
+            function hasStoredKey(provider) {
+                if (!apiKeyInput) {
+                    return false;
+                }
+                const dataKey = provider === 'openai_compatible' ? 'hasOpenaiApiKey' : 'hasGeminiApiKey';
+                return apiKeyInput.dataset[dataKey] === 'true';
+            }
+
+            function updateProviderFields() {
+                const provider = providerSelect.value;
+                const isOpenAICompatible = provider === 'openai_compatible';
+
+                providerSections.forEach(function (section) {
+                    const shouldShow = section.dataset.providerSection === provider;
+                    section.classList.toggle('hidden', !shouldShow);
+                });
+
+                if (apiKeyLabel) {
+                    apiKeyLabel.textContent = isOpenAICompatible ? 'OpenAI 兼容 API Key' : 'Gemini API Key';
+                }
+
+                if (apiKeyInput) {
+                    apiKeyInput.placeholder = isOpenAICompatible ? '请输入 OpenAI 兼容服务商的 API Key' : '请输入 Gemini API Key';
+                    if (apiKeyInput.value === '' || apiKeyInput.value === '********') {
+                        apiKeyInput.value = hasStoredKey(provider) ? '********' : '';
+                    }
+                }
+
+                if (modelInput && (modelInput.value === '' || modelInput.value === 'gemini-2.5-flash' || modelInput.value === 'gpt-4o-mini')) {
+                    modelInput.value = isOpenAICompatible ? 'gpt-4o-mini' : 'gemini-2.5-flash';
+                }
+
+                if (modelHelp) {
+                    modelHelp.textContent = isOpenAICompatible
+                        ? '请输入 OpenAI 兼容服务商提供的模型名；保存有效 API Key 和 Base URL 后会尝试自动显示可选模型。'
+                        : '可使用 Gemini 模型；如果模型列表暂时获取失败，也可以手动填写模型名。';
+                }
+            }
+
+            if (providerSelect) {
+                providerSelect.addEventListener('change', updateProviderFields);
+                updateProviderFields();
+            }
+        });
+    </script>
 </body>
 </html>
